@@ -1,0 +1,118 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: userId (string)
+    // Fields:
+    //   - name: string (required, 1-50 chars)
+    //   - email: string (required, valid email)
+    //   - role: string (required, 'admin', 'user')
+    //
+    // Collection: products
+    // Document ID: productId (string)
+    // Fields:
+    //   - title: string (required, 1-100 chars)
+    //   - price: number (required, > 0)
+    //   - status: string (required, 'active', 'sold')
+    //   - sellerId: string (required)
+    //
+    // Collection: escrow_transactions
+    // Document ID: transactionId (string)
+    // Fields:
+    //   - product_id: string (required)
+    //   - buyer_id: string (required)
+    //   - amount: number (required, > 0)
+    //   - status: string (required, 'pending', 'completed')
+    //
+    // Collection: wallets
+    // Document ID: walletId (string)
+    // Fields:
+    //   - balance: number (required, >= 0)
+    //   - userId: string (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+       return request.auth != null;
+    }
+
+    function isOwner(userId) {
+       return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "kngprakhonr@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['name', 'email', 'role']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 50 &&
+             data.email is string && data.email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$") &&
+             data.role in ['admin', 'user'];
+    }
+
+    function isValidProduct(data) {
+      return hasOnlyAllowedFields(['title', 'price', 'status', 'sellerId']) &&
+             data.title is string && data.title.size() > 0 && data.title.size() < 100 &&
+             data.price is number && data.price > 0 &&
+             data.status in ['active', 'sold'] &&
+             data.sellerId is string;
+    }
+
+    function isValidEscrow(data) {
+      return hasOnlyAllowedFields(['product_id', 'buyer_id', 'amount', 'status']) &&
+             data.product_id is string && data.product_id.size() > 0 && data.product_id.size() < 100 &&
+             data.buyer_id is string && data.buyer_id.size() > 0 && data.buyer_id.size() < 100 &&
+             data.amount is number && data.amount > 0 &&
+             data.status in ['pending', 'completed'];
+    }
+
+    function isValidWallet(data) {
+      return hasOnlyAllowedFields(['balance', 'userId']) &&
+             data.balance is number && data.balance >= 0 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() < 100;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() && isValidUser(request.resource.data) && isOwner(userId);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data);
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && isValidProduct(request.resource.data) && request.resource.data.sellerId == request.auth.uid;
+      allow update: if isAuthenticated() && isValidProduct(request.resource.data) && (resource.data.sellerId == request.auth.uid || isAdmin());
+    }
+
+    match /escrow_transactions/{transactionId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.buyer_id || isAdmin());
+      allow create: if isAuthenticated() && isValidEscrow(request.resource.data) && request.resource.data.buyer_id == request.auth.uid;
+    }
+
+    match /wallets/{walletId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
+      allow update: if isAuthenticated() && isValidWallet(request.resource.data) && (request.auth.uid == resource.data.userId || isAdmin());
+    }
+  }
+}
